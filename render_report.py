@@ -1,0 +1,200 @@
+"""Render an offline, inspectable GridReserve replay report."""
+
+import argparse
+import csv
+from datetime import datetime
+import html
+import json
+import math
+from pathlib import Path
+import sys
+from zoneinfo import ZoneInfo
+
+from decision import BufferPolicy
+from replay import Hour, replay
+
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+RATIOS = (1, 4, 9)
+
+
+def build_payload(path: Path, history_days: int = 56, minimum_samples: int = 7) -> dict:
+    with path.open(newline="", encoding="utf-8") as stream:
+        reader = csv.DictReader(stream)
+        hours = [Hour(
+            datetime.fromisoformat(row["interval_start_utc"]),
+            float(row["forecast_mw"]),
+            float(row["actual_mw"]),
+        ) for row in reader]
+    if any(not math.isfinite(h.forecast_mw) or not math.isfinite(h.actual_mw) for h in hours):
+        raise ValueError("paired demand values must be finite")
+    by_ratio = {
+        ratio: replay(hours, BufferPolicy(ratio, 1), history_days=history_days,
+                      minimum_samples=minimum_samples)
+        for ratio in RATIOS
+    }
+    scored = by_ratio[RATIOS[0]]
+    if not scored:
+        raise ValueError("no scored hours; provide more history or lower minimum samples")
+    if any([item.hour.start for item in rows] != [item.hour.start for item in scored]
+           for rows in by_ratio.values()):
+        raise ValueError("replay windows differ across cost ratios")
+    rows = []
+    for index, item in enumerate(scored):
+        hour = item.hour
+        local = hour.start.astimezone(PACIFIC)
+        rows.append({
+            "day": local.date().isoformat(),
+            "hour": local.strftime("%H:%M %Z"),
+            "utc": hour.start.isoformat(),
+            "forecast": hour.forecast_mw,
+            "actual": hour.actual_mw,
+            "buffers": {str(r): by_ratio[r][index].buffer_mw for r in RATIOS},
+        })
+    return {
+        "source": path.name,
+        "input_hours": len(hours),
+        "warmup_hours": len(hours) - len(rows),
+        "history_days": history_days,
+        "minimum_samples": minimum_samples,
+        "rows": rows,
+    }
+
+
+def render(payload: dict) -> str:
+    data = json.dumps(payload, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    source = html.escape(payload["source"])
+    return f'''<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GridReserve replay</title>
+<style>
+:root {{ color-scheme: light; font-family: system-ui, sans-serif; background: #f5f7fb; color: #142236; }}
+body {{ margin: 0 auto; max-width: 1100px; padding: 2rem 1rem 4rem; }}
+h1 {{ margin-bottom: .3rem; }} p {{ line-height: 1.5; }}
+.muted {{ color: #526174; }} .panel {{ background: white; border: 1px solid #ced9e6; border-radius: 12px; padding: 1rem; margin: 1rem 0; }}
+.controls {{ display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; }}
+label {{ display: grid; gap: .35rem; font-weight: 650; }}
+select {{ font: inherit; padding: .55rem; min-width: 11rem; border: 1px solid #8798ad; border-radius: 6px; background: white; color: inherit; }}
+.metrics {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .75rem; }}
+.metric {{ border-left: 4px solid #2862a5; padding-left: .7rem; }} .metric strong {{ display: block; font-size: 1.4rem; }}
+svg {{ width: 100%; height: auto; min-height: 230px; background: #fff; }}
+.legend {{ display: flex; flex-wrap: wrap; gap: 1rem; }}
+.legend span::before {{ content: ''; display: inline-block; width: .9rem; height: .18rem; vertical-align: middle; margin-right: .3rem; background: var(--color); }}
+.scroll {{ overflow-x: auto; }} table {{ width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }}
+th, td {{ text-align: right; padding: .55rem; border-bottom: 1px solid #dce4ed; white-space: nowrap; }}
+th:first-child, td:first-child {{ text-align: left; }} tr.shortfall {{ background: #fff2e9; }}
+@media (max-width: 600px) {{ body {{ padding: 1rem .7rem 3rem; }} .panel {{ padding: .75rem; }} }}
+</style>
+</head>
+<body>
+<h1>GridReserve replay</h1>
+<p class="muted">A historical demand-error buffer simulation for CAISO. Source: {source}. This is a retrospective comparison; publication times for each historical vintage are unverified. Costs are illustrative weighted MWh, not market dollars or operating reserve requirements.</p>
+<div class="panel controls">
+  <label for="day">Operating date<select id="day"></select></label>
+  <label for="ratio">Shortage : surplus cost<select id="ratio"><option value="1">1 : 1</option><option value="4">4 : 1</option><option value="9" selected>9 : 1</option></select></label>
+</div>
+<div class="panel"><div class="metrics" id="metrics" aria-live="polite"></div></div>
+<div class="panel">
+  <h2>Hourly demand and buffer</h2>
+  <div class="legend"><span style="--color:#2665a8">Day-ahead forecast</span><span style="--color:#d04c2c">Actual</span><span style="--color:#22805a">Forecast + buffer</span></div>
+  <svg id="chart" viewBox="0 0 900 330" role="img" aria-label="Hourly demand chart"><title>Hourly forecast, actual and buffered capacity</title></svg>
+</div>
+<div class="panel scroll"><h2>Hour by hour</h2><table><thead><tr><th scope="col">Pacific hour</th><th scope="col">Forecast MW</th><th scope="col">Actual MW</th><th scope="col">Buffer MW</th><th scope="col">Shortfall MW</th><th scope="col">Cost units</th></tr></thead><tbody id="hours"></tbody></table></div>
+<p class="muted" id="method"></p>
+<script id="payload" type="application/json">{data}</script>
+<script>
+const payload = JSON.parse(document.getElementById('payload').textContent);
+const daySelect = document.getElementById('day');
+const ratioSelect = document.getElementById('ratio');
+const allDays = [...new Set(payload.rows.map(r => r.day))];
+for (const day of allDays) {{ const option = document.createElement('option'); option.value = day; option.textContent = day; daySelect.append(option); }}
+daySelect.value = allDays[allDays.length - 1];
+document.getElementById('method').textContent = `${{payload.warmup_hours}} of ${{payload.input_hours}} input hours excluded for warmup. History window: ${{payload.history_days}} days, with the prior operating day omitted. Rows with repeated fall clock hours retain distinct time zones.`;
+const number = n => Math.round(n).toLocaleString('en-US');
+function plot(rows, ratio) {{
+  const svg = document.getElementById('chart');
+  svg.querySelectorAll('polyline, text').forEach(el => el.remove());
+  const lines = [
+    ['forecast', '#2665a8', r => r.forecast],
+    ['actual', '#d04c2c', r => r.actual],
+    ['buffered', '#22805a', r => r.forecast + r.buffers[ratio]],
+  ];
+  const values = lines.flatMap(([, , read]) => rows.map(read));
+  const low = Math.floor(Math.min(...values) / 1000) * 1000;
+  const high = Math.ceil(Math.max(...values) / 1000) * 1000 + 1;
+  const x = i => 55 + (790 * i / Math.max(1, rows.length - 1));
+  const y = v => 285 - 245 * (v - low) / (high - low);
+  for (const [, color, read] of lines) {{
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    line.setAttribute('points', rows.map((r, i) => `${{x(i)}},${{y(read(r))}}`).join(' '));
+    line.setAttribute('fill', 'none'); line.setAttribute('stroke', color); line.setAttribute('stroke-width', '3');
+    svg.append(line);
+  }}
+  for (const [value, position] of [[high, 40], [low, 285]]) {{
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    label.setAttribute('x', '6'); label.setAttribute('y', String(position)); label.setAttribute('font-size', '14');
+    label.textContent = `${{number(value)}} MW`; svg.append(label);
+  }}
+}}
+function update() {{
+  const rows = payload.rows.filter(r => r.day === daySelect.value);
+  const ratio = ratioSelect.value;
+  const shortfall = rows.reduce((n, r) => n + Math.max(0, r.actual - r.forecast - r.buffers[ratio]), 0);
+  const baselineShortfall = rows.reduce((n, r) => n + Math.max(0, r.actual - r.forecast), 0);
+  const loss = (r, buffer) => +ratio * Math.max(0, r.actual - r.forecast - buffer) + Math.max(0, buffer - (r.actual - r.forecast));
+  const cost = rows.reduce((n, r) => n + loss(r, r.buffers[ratio]), 0);
+  const baselineCost = rows.reduce((n, r) => n + loss(r, 0), 0);
+  const cards = [
+    ['Hours', String(rows.length)],
+    ['Mean buffer', `${{number(rows.reduce((n,r)=>n+r.buffers[ratio],0)/rows.length)}} MW`],
+    ['Shortfall', `${{number(shortfall)}} MWh vs ${{number(baselineShortfall)}} baseline`],
+    ['Weighted cost', `${{number(cost)}} vs ${{number(baselineCost)}} baseline`],
+  ];
+  document.getElementById('metrics').replaceChildren(...cards.map(([title, value]) => {{
+    const card = document.createElement('div'); card.className = 'metric';
+    const strong = document.createElement('strong'); strong.textContent = value;
+    const label = document.createElement('span'); label.textContent = title;
+    card.append(strong, label); return card;
+  }}));
+  document.getElementById('hours').replaceChildren(...rows.map(r => {{
+    const tr = document.createElement('tr');
+    const miss = Math.max(0, r.actual - r.forecast - r.buffers[ratio]);
+    if (miss > 0) tr.className = 'shortfall';
+    for (const value of [r.hour, number(r.forecast), number(r.actual), number(r.buffers[ratio]), number(miss), number(loss(r, r.buffers[ratio]))]) {{
+      const td = document.createElement('td'); td.textContent = value; tr.append(td);
+    }}
+    return tr;
+  }}));
+  plot(rows, ratio);
+}}
+daySelect.addEventListener('change', update); ratioSelect.addEventListener('change', update); update();
+</script>
+</body>
+</html>'''
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paired_csv", type=Path)
+    parser.add_argument("output_html", type=Path)
+    parser.add_argument("--history-days", type=int, default=56)
+    parser.add_argument("--minimum-samples", type=int, default=7)
+    args = parser.parse_args()
+    try:
+        if args.paired_csv.resolve() == args.output_html.resolve():
+            raise ValueError("output HTML must differ from paired input")
+        payload = build_payload(args.paired_csv, args.history_days, args.minimum_samples)
+        with args.output_html.open("x", encoding="utf-8") as stream:
+            stream.write(render(payload))
+    except (OSError, ValueError, KeyError, csv.Error) as error:
+        print(f"Cannot render report: {error}", file=sys.stderr)
+        return 1
+    print(args.output_html)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
