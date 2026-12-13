@@ -72,6 +72,7 @@ def render(payload: dict) -> str:
 <title>GridReserve replay</title>
 <style>
 :root {{ color-scheme: light; font-family: system-ui, sans-serif; background: #f5f7fb; color: #142236; }}
+* {{ box-sizing: border-box; }}
 body {{ margin: 0 auto; max-width: 1100px; padding: 2rem 1rem 4rem; }}
 h1 {{ margin-bottom: .3rem; }} p {{ line-height: 1.5; }}
 .muted {{ color: #526174; }} .panel {{ background: white; border: 1px solid #ced9e6; border-radius: 12px; padding: 1rem; margin: 1rem 0; }}
@@ -79,14 +80,20 @@ h1 {{ margin-bottom: .3rem; }} p {{ line-height: 1.5; }}
 label {{ display: grid; gap: .35rem; font-weight: 650; }}
 select {{ font: inherit; padding: .55rem; min-width: 11rem; border: 1px solid #8798ad; border-radius: 6px; background: white; color: inherit; }}
 .metrics {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .75rem; }}
-.metric {{ border-left: 4px solid #2862a5; padding-left: .7rem; }} .metric strong {{ display: block; font-size: 1.4rem; }}
+.metric {{ border-left: 4px solid #2862a5; padding-left: .7rem; min-width: 0; }} .metric strong {{ display: block; font-size: 1.4rem; overflow-wrap: anywhere; }}
 svg {{ width: 100%; height: auto; min-height: 230px; background: #fff; }}
 .legend {{ display: flex; flex-wrap: wrap; gap: 1rem; }}
 .legend span::before {{ content: ''; display: inline-block; width: .9rem; height: .18rem; vertical-align: middle; margin-right: .3rem; background: var(--color); }}
 .scroll {{ overflow-x: auto; }} table {{ width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }}
 th, td {{ text-align: right; padding: .55rem; border-bottom: 1px solid #dce4ed; white-space: nowrap; }}
 th:first-child, td:first-child {{ text-align: left; }} tr.shortfall {{ background: #fff2e9; }}
-@media (max-width: 600px) {{ body {{ padding: 1rem .7rem 3rem; }} .panel {{ padding: .75rem; }} }}
+@media (max-width: 600px) {{
+  body {{ padding: 1rem .7rem 3rem; }}
+  .panel {{ padding: .75rem; min-width: 0; }}
+  .controls {{ display: grid; grid-template-columns: 1fr; }}
+  .controls label, .controls select {{ width: 100%; min-width: 0; }}
+  .metrics {{ grid-template-columns: 1fr; }}
+}}
 </style>
 </head>
 <body>
