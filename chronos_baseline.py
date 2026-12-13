@@ -116,9 +116,11 @@ def _model_output_values(pipeline: Any, history: list[float], horizon: int) -> l
         values = [float(value[0] if isinstance(value, (list, tuple)) else value) for value in output]
     except Exception as exc:
         raise ChronosUnavailableError(f"Chronos-3 inference failed: {type(exc).__name__}: {exc}") from exc
-    if len(values) != horizon or any(not math.isfinite(value) for value in values):
+    if len(values) != horizon or any(
+        not math.isfinite(value) or value <= 0 for value in values
+    ):
         raise ChronosUnavailableError(
-            f"Chronos-3 returned {len(values)} finite values; expected {horizon}"
+            f"Chronos-3 returned {len(values)} values; expected {horizon} finite, positive MW forecasts"
         )
     return values
 
