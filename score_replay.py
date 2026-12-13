@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 from decision import BufferPolicy
+from lineage import verify_paired_csv
 from replay import Hour, PACIFIC, replay
 
 
@@ -29,6 +30,7 @@ def main() -> int:
     parser.add_argument("--decisions-csv", type=Path, help="Write one row per scored hour")
     args = parser.parse_args()
     try:
+        input_sha256, manifest_verified = verify_paired_csv(args.paired_csv)
         with args.paired_csv.open(newline="", encoding="utf-8") as stream:
             rows = csv.DictReader(stream)
             hours = [
@@ -70,6 +72,8 @@ def main() -> int:
 
     report = {
         "scored_hours": len(scored),
+        "input_sha256": input_sha256,
+        "input_manifest_verified": manifest_verified,
         "excluded_warmup_hours": len(hours) - len(all_scored),
         "excluded_outside_window_hours": len(all_scored) - len(scored),
         "score_from": args.score_from.isoformat() if args.score_from else None,

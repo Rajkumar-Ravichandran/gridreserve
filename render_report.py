@@ -11,6 +11,7 @@ import sys
 from zoneinfo import ZoneInfo
 
 from decision import BufferPolicy
+from lineage import verify_paired_csv
 from replay import Hour, replay
 
 
@@ -27,6 +28,7 @@ def build_payload(
 ) -> dict:
     if score_from and score_through and score_from > score_through:
         raise ValueError("score_from must be on or before score_through")
+    input_sha256, manifest_verified = verify_paired_csv(path)
     with path.open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
         hours = [Hour(
@@ -66,6 +68,8 @@ def build_payload(
         })
     return {
         "source": path.name,
+        "input_sha256": input_sha256,
+        "input_manifest_verified": manifest_verified,
         "input_hours": len(hours),
         "warmup_hours": len(hours) - len(all_scored),
         "outside_window_hours": len(all_scored) - len(rows),
@@ -114,7 +118,7 @@ th:first-child, td:first-child {{ text-align: left; }} tr.shortfall {{ backgroun
 </head>
 <body>
 <h1>GridReserve replay</h1>
-<p class="muted">A historical demand-error buffer simulation for CAISO. Source: {source}. This is a retrospective comparison; publication times for each historical vintage are unverified. Costs are illustrative weighted MWh, not market dollars or operating reserve requirements.</p>
+<p class="muted">A historical demand-error buffer simulation for CAISO. Source: {source}. SHA-256: {payload['input_sha256'][:16]}… ({'manifest verified' if payload['input_manifest_verified'] else 'no manifest'}). This is a retrospective comparison; publication times for each historical vintage are unverified. Costs are illustrative weighted MWh, not market dollars or operating reserve requirements.</p>
 <div class="panel controls">
   <label for="day">Operating date<select id="day"></select></label>
   <label for="ratio">Shortage : surplus cost<select id="ratio"><option value="1">1 : 1</option><option value="4">4 : 1</option><option value="9" selected>9 : 1</option></select></label>
