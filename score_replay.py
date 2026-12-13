@@ -20,6 +20,8 @@ def main() -> int:
     parser.add_argument("--actual-column", default="actual_mw")
     parser.add_argument("--shortage-cost", type=float, default=9)
     parser.add_argument("--surplus-cost", type=float, default=1)
+    parser.add_argument("--history-days", type=int, default=56)
+    parser.add_argument("--minimum-samples", type=int, default=7)
     parser.add_argument("--decisions-csv", type=Path, help="Write one row per scored hour")
     args = parser.parse_args()
     try:
@@ -33,7 +35,11 @@ def main() -> int:
         if any(not math.isfinite(hour.error_mw) for hour in hours):
             raise ValueError("paired demand values must be finite")
         policy = BufferPolicy(args.shortage_cost, args.surplus_cost)
-        scored = replay(hours, policy)
+        scored = replay(
+            hours, policy,
+            history_days=args.history_days,
+            minimum_samples=args.minimum_samples,
+        )
         if args.decisions_csv and scored:
             if args.decisions_csv.resolve() == args.paired_csv.resolve():
                 raise ValueError("decisions CSV must differ from paired input")
@@ -58,8 +64,21 @@ def main() -> int:
         "excluded_warmup_hours": len(hours) - len(scored),
         "shortage_cost": policy.shortage_cost,
         "surplus_cost": policy.surplus_cost,
+        "history_days": args.history_days,
+        "minimum_samples": args.minimum_samples,
+        "loss_units": "illustrative MW-weighted cost",
         "baseline_loss": sum(row.baseline_loss for row in scored) if scored else None,
         "buffered_loss": sum(row.policy_loss for row in scored) if scored else None,
+        "mean_buffer_mw": (
+            sum(row.buffer_mw for row in scored) / len(scored) if scored else None
+        ),
+        "baseline_shortfall_mw": (
+            sum(max(row.hour.error_mw, 0) for row in scored) if scored else None
+        ),
+        "buffered_shortfall_mw": (
+            sum(max(row.hour.error_mw - row.buffer_mw, 0) for row in scored)
+            if scored else None
+        ),
         "baseline_shortfall_hours": (
             sum(row.hour.error_mw > 0 for row in scored) if scored else None
         ),
