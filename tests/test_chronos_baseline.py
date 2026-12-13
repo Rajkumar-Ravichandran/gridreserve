@@ -23,16 +23,17 @@ from gridreserve.importer import PACIFIC, SeriesData, SourceDigest, expected_utc
 
 
 class FakePipeline:
-    def __init__(self) -> None:
+    def __init__(self, forecast_start: float = 200.0) -> None:
         self.contexts: list[list[float]] = []
         self.horizons: list[int] = []
+        self.forecast_start = forecast_start
 
     def predict_quantiles(self, inputs, *, prediction_length, quantile_levels, cross_learning):
         self.contexts.append(list(inputs[0]))
         self.horizons.append(prediction_length)
         self.asserted_quantiles = quantile_levels
         # Official API shape: list[Tensor] with (variates, horizon, quantiles).
-        values = [[[float(200 + i)] for i in range(prediction_length)]]
+        values = [[[self.forecast_start + i] for i in range(prediction_length)]]
         return [values], [None]
 
 
@@ -138,6 +139,20 @@ class ChronosBaselineTests(unittest.TestCase):
             benchmark_day(sparse, operator, date(2025, 3, 9), FakePipeline())
         with self.assertRaisesRegex(ValueError, "insufficient ACTUAL history"):
             benchmark_day(actual, operator, date(2025, 3, 8), FakePipeline())
+
+    def test_rejects_nonpositive_model_forecasts_before_writing_benchmark(self) -> None:
+        actual = series("ACTUAL", date(2025, 3, 7), date(2025, 3, 9), offset=1000)
+        operator = series("DAM", date(2025, 3, 7), date(2025, 3, 9), offset=2000)
+
+        for forecast_start in (-1.0, 0.0):
+            with self.subTest(forecast_start=forecast_start):
+                with self.assertRaisesRegex(ChronosUnavailableError, "finite, positive MW forecasts"):
+                    benchmark_day(
+                        actual,
+                        operator,
+                        date(2025, 3, 9),
+                        FakePipeline(forecast_start=forecast_start),
+                    )
 
     def test_offline_missing_dependency_message_is_actionable(self) -> None:
         real_import = builtins.__import__
