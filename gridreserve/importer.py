@@ -286,6 +286,19 @@ def pair_series(forecast: SeriesData, actual: SeriesData) -> list[PairedHour]:
         raise ImportValidationError("forecast and actual date ranges do not match")
     if set(forecast.values) != set(actual.values):
         raise ImportValidationError("forecast and actual UTC intervals do not match")
+    expected = set(expected_utc_hours(forecast.start_date, forecast.end_date))
+    present = set(forecast.values)
+    unexpected = sorted(present - expected)
+    missing = sorted(expected - present)
+    if unexpected:
+        raise ImportValidationError(
+            f"paired series contains interval outside requested range: {unexpected[0].isoformat()}"
+        )
+    if missing:
+        raise ImportValidationError(
+            f"paired series is incomplete: missing {len(missing)} expected UTC hour(s); "
+            f"first missing: {missing[0].isoformat()}"
+        )
     return [
         PairedHour(hour, forecast.values[hour], actual.values[hour])
         for hour in sorted(forecast.values)

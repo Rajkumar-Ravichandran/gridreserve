@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -95,6 +96,56 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(len(fall), 25)
         self.assertIn(datetime(2025, 11, 2, 8, tzinfo=UTC), fall)
         self.assertIn(datetime(2025, 11, 2, 9, tzinfo=UTC), fall)
+
+    def test_pair_series_rejects_matching_incomplete_data(self) -> None:
+        forecast = read_series_zip(self.dam_zip, "DAM", "2025-07-01", "2025-07-01")
+        actual = read_series_zip(self.actual_zip, "ACTUAL", "2025-07-01", "2025-07-01")
+        missing_hour = self.starts[-1]
+        forecast = replace(
+            forecast,
+            values={
+                hour: value
+                for hour, value in forecast.values.items()
+                if hour != missing_hour
+            },
+        )
+        actual = replace(
+            actual,
+            values={
+                hour: value
+                for hour, value in actual.values.items()
+                if hour != missing_hour
+            },
+        )
+
+        with self.assertRaisesRegex(
+            ImportValidationError, "incomplete.*expected UTC hour"
+        ):
+            pair_series(forecast, actual)
+
+    def test_pair_series_accepts_complete_dst_days(self) -> None:
+        for operating_day, expected_count in (("2025-03-09", 23), ("2025-11-02", 25)):
+            with self.subTest(operating_day=operating_day):
+                hours = expected_utc_hours(operating_day, operating_day)
+                forecast_path = self.root / f"dam-{operating_day}.zip"
+                actual_path = self.root / f"actual-{operating_day}.zip"
+                write_zip(forecast_path, csv_bytes("DAM", hours))
+                write_zip(
+                    actual_path,
+                    csv_bytes(
+                        "ACTUAL",
+                        hours,
+                        values=tuple(str(101 + i) for i in range(expected_count)),
+                    ),
+                )
+                forecast = read_series_zip(
+                    forecast_path, "DAM", operating_day, operating_day
+                )
+                actual = read_series_zip(
+                    actual_path, "ACTUAL", operating_day, operating_day
+                )
+
+                self.assertEqual(len(pair_series(forecast, actual)), expected_count)
 
     def test_missing_hour_is_rejected(self) -> None:
         write_zip(self.dam_zip, csv_bytes("DAM", self.starts[:-1]))
