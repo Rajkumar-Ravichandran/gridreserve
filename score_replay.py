@@ -1,0 +1,59 @@
+"""Score a CSV of aligned CAISO forecasts and actuals."""
+
+import argparse
+import csv
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+import sys
+
+from decision import BufferPolicy
+from replay import Hour, replay
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paired_csv", type=Path)
+    parser.add_argument("--time-column", default="interval_start_utc")
+    parser.add_argument("--forecast-column", default="forecast_mw")
+    parser.add_argument("--actual-column", default="actual_mw")
+    parser.add_argument("--shortage-cost", type=float, default=9)
+    parser.add_argument("--surplus-cost", type=float, default=1)
+    args = parser.parse_args()
+    try:
+        with args.paired_csv.open(newline="", encoding="utf-8") as stream:
+            rows = csv.DictReader(stream)
+            hours = [
+                Hour(datetime.fromisoformat(row[args.time_column]),
+                     float(row[args.forecast_column]), float(row[args.actual_column]))
+                for row in rows
+            ]
+        if any(not math.isfinite(hour.error_mw) for hour in hours):
+            raise ValueError("paired demand values must be finite")
+        policy = BufferPolicy(args.shortage_cost, args.surplus_cost)
+        scored = replay(hours, policy)
+    except (OSError, csv.Error, KeyError, TypeError, ValueError) as error:
+        print(f"Cannot replay: {error}", file=sys.stderr)
+        return 1
+
+    report = {
+        "scored_hours": len(scored),
+        "excluded_warmup_hours": len(hours) - len(scored),
+        "shortage_cost": policy.shortage_cost,
+        "surplus_cost": policy.surplus_cost,
+        "baseline_loss": sum(row.baseline_loss for row in scored) if scored else None,
+        "buffered_loss": sum(row.policy_loss for row in scored) if scored else None,
+        "baseline_shortfall_hours": (
+            sum(row.hour.error_mw > 0 for row in scored) if scored else None
+        ),
+        "buffered_shortfall_hours": (
+            sum(row.hour.error_mw > row.buffer_mw for row in scored) if scored else None
+        ),
+    }
+    print(json.dumps(report, indent=2))
+    return 0 if scored else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
