@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gridreserve-local"
+version = "0.1.0"
+description = "Local-first CAISO forecast and actual validation and pairing"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+gridreserve = "gridreserve.cli:main"
+
+[tool.setuptools]
+packages = ["gridreserve"]
