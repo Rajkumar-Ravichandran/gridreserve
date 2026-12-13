@@ -20,6 +20,7 @@ def main() -> int:
     parser.add_argument("--actual-column", default="actual_mw")
     parser.add_argument("--shortage-cost", type=float, default=9)
     parser.add_argument("--surplus-cost", type=float, default=1)
+    parser.add_argument("--decisions-csv", type=Path, help="Write one row per scored hour")
     args = parser.parse_args()
     try:
         with args.paired_csv.open(newline="", encoding="utf-8") as stream:
@@ -33,6 +34,21 @@ def main() -> int:
             raise ValueError("paired demand values must be finite")
         policy = BufferPolicy(args.shortage_cost, args.surplus_cost)
         scored = replay(hours, policy)
+        if args.decisions_csv and scored:
+            if args.decisions_csv.resolve() == args.paired_csv.resolve():
+                raise ValueError("decisions CSV must differ from paired input")
+            with args.decisions_csv.open("x", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow((
+                    "interval_start", "forecast_mw", "actual_mw", "buffer_mw",
+                    "baseline_loss", "buffered_loss",
+                ))
+                for result in scored:
+                    hour = result.hour
+                    writer.writerow((
+                        hour.start.isoformat(), hour.forecast_mw, hour.actual_mw,
+                        result.buffer_mw, result.baseline_loss, result.policy_loss,
+                    ))
     except (OSError, csv.Error, KeyError, TypeError, ValueError) as error:
         print(f"Cannot replay: {error}", file=sys.stderr)
         return 1
