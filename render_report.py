@@ -2,7 +2,7 @@
 
 import argparse
 import csv
-from datetime import datetime
+from datetime import date, datetime
 import html
 import json
 import math
@@ -18,7 +18,15 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 RATIOS = (1, 4, 9)
 
 
-def build_payload(path: Path, history_days: int = 56, minimum_samples: int = 7) -> dict:
+def build_payload(
+    path: Path,
+    history_days: int = 56,
+    minimum_samples: int = 7,
+    score_from: date | None = None,
+    score_through: date | None = None,
+) -> dict:
+    if score_from and score_through and score_from > score_through:
+        raise ValueError("score_from must be on or before score_through")
     with path.open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
         hours = [Hour(
@@ -33,14 +41,19 @@ def build_payload(path: Path, history_days: int = 56, minimum_samples: int = 7) 
                       minimum_samples=minimum_samples)
         for ratio in RATIOS
     }
-    scored = by_ratio[RATIOS[0]]
+    all_scored = by_ratio[RATIOS[0]]
+    included = [index for index, item in enumerate(all_scored)
+                if (score_from is None or item.hour.start.astimezone(PACIFIC).date() >= score_from)
+                and (score_through is None or item.hour.start.astimezone(PACIFIC).date() <= score_through)]
+    scored = [all_scored[index] for index in included]
     if not scored:
         raise ValueError("no scored hours; provide more history or lower minimum samples")
-    if any([item.hour.start for item in rows] != [item.hour.start for item in scored]
+    if any([item.hour.start for item in rows] != [item.hour.start for item in all_scored]
            for rows in by_ratio.values()):
         raise ValueError("replay windows differ across cost ratios")
     rows = []
-    for index, item in enumerate(scored):
+    for index in included:
+        item = all_scored[index]
         hour = item.hour
         local = hour.start.astimezone(PACIFIC)
         rows.append({
@@ -54,7 +67,10 @@ def build_payload(path: Path, history_days: int = 56, minimum_samples: int = 7) 
     return {
         "source": path.name,
         "input_hours": len(hours),
-        "warmup_hours": len(hours) - len(rows),
+        "warmup_hours": len(hours) - len(all_scored),
+        "outside_window_hours": len(all_scored) - len(rows),
+        "score_from": score_from.isoformat() if score_from else None,
+        "score_through": score_through.isoformat() if score_through else None,
         "history_days": history_days,
         "minimum_samples": minimum_samples,
         "rows": rows,
@@ -119,7 +135,7 @@ const ratioSelect = document.getElementById('ratio');
 const allDays = [...new Set(payload.rows.map(r => r.day))];
 for (const day of allDays) {{ const option = document.createElement('option'); option.value = day; option.textContent = day; daySelect.append(option); }}
 daySelect.value = allDays[allDays.length - 1];
-document.getElementById('method').textContent = `${{payload.warmup_hours}} of ${{payload.input_hours}} input hours excluded for warmup. History window: ${{payload.history_days}} days, with the prior operating day omitted. Rows with repeated fall clock hours retain distinct time zones.`;
+document.getElementById('method').textContent = `${{payload.warmup_hours}} of ${{payload.input_hours}} input hours excluded for warmup; ${{payload.outside_window_hours}} outside the selected evaluation window. History window: ${{payload.history_days}} days, with the prior operating day omitted. Rows with repeated fall clock hours retain distinct time zones.`;
 const number = n => Math.round(n).toLocaleString('en-US');
 function plot(rows, ratio) {{
   const svg = document.getElementById('chart');
@@ -189,11 +205,14 @@ def main() -> int:
     parser.add_argument("output_html", type=Path)
     parser.add_argument("--history-days", type=int, default=56)
     parser.add_argument("--minimum-samples", type=int, default=7)
+    parser.add_argument("--score-from", type=date.fromisoformat)
+    parser.add_argument("--score-through", type=date.fromisoformat)
     args = parser.parse_args()
     try:
         if args.paired_csv.resolve() == args.output_html.resolve():
             raise ValueError("output HTML must differ from paired input")
-        payload = build_payload(args.paired_csv, args.history_days, args.minimum_samples)
+        payload = build_payload(args.paired_csv, args.history_days, args.minimum_samples,
+                                args.score_from, args.score_through)
         with args.output_html.open("x", encoding="utf-8") as stream:
             stream.write(render(payload))
     except (OSError, ValueError, KeyError, csv.Error) as error:

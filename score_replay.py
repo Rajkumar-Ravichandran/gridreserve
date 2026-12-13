@@ -2,14 +2,14 @@
 
 import argparse
 import csv
-from datetime import datetime
+from datetime import date, datetime
 import json
 import math
 from pathlib import Path
 import sys
 
 from decision import BufferPolicy
-from replay import Hour, replay
+from replay import Hour, PACIFIC, replay
 
 
 def main() -> int:
@@ -22,6 +22,10 @@ def main() -> int:
     parser.add_argument("--surplus-cost", type=float, default=1)
     parser.add_argument("--history-days", type=int, default=56)
     parser.add_argument("--minimum-samples", type=int, default=7)
+    parser.add_argument("--score-from", type=date.fromisoformat,
+                        help="first Pacific date to include in reported results")
+    parser.add_argument("--score-through", type=date.fromisoformat,
+                        help="last Pacific date to include in reported results")
     parser.add_argument("--decisions-csv", type=Path, help="Write one row per scored hour")
     args = parser.parse_args()
     try:
@@ -35,11 +39,16 @@ def main() -> int:
         if any(not math.isfinite(hour.error_mw) for hour in hours):
             raise ValueError("paired demand values must be finite")
         policy = BufferPolicy(args.shortage_cost, args.surplus_cost)
-        scored = replay(
+        if args.score_from and args.score_through and args.score_from > args.score_through:
+            raise ValueError("score-from must be on or before score-through")
+        all_scored = replay(
             hours, policy,
             history_days=args.history_days,
             minimum_samples=args.minimum_samples,
         )
+        scored = [row for row in all_scored if
+                  (args.score_from is None or row.hour.start.astimezone(PACIFIC).date() >= args.score_from)
+                  and (args.score_through is None or row.hour.start.astimezone(PACIFIC).date() <= args.score_through)]
         if args.decisions_csv and scored:
             if args.decisions_csv.resolve() == args.paired_csv.resolve():
                 raise ValueError("decisions CSV must differ from paired input")
@@ -61,7 +70,10 @@ def main() -> int:
 
     report = {
         "scored_hours": len(scored),
-        "excluded_warmup_hours": len(hours) - len(scored),
+        "excluded_warmup_hours": len(hours) - len(all_scored),
+        "excluded_outside_window_hours": len(all_scored) - len(scored),
+        "score_from": args.score_from.isoformat() if args.score_from else None,
+        "score_through": args.score_through.isoformat() if args.score_through else None,
         "shortage_cost": policy.shortage_cost,
         "surplus_cost": policy.surplus_cost,
         "history_days": args.history_days,
