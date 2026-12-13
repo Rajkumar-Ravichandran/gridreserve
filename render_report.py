@@ -123,7 +123,8 @@ th:first-child, td:first-child {{ text-align: left; }} tr.shortfall {{ backgroun
   <label for="day">Operating date<select id="day"></select></label>
   <label for="ratio">Shortage : surplus cost<select id="ratio"><option value="1">1 : 1</option><option value="4">4 : 1</option><option value="9" selected>9 : 1</option></select></label>
 </div>
-<div class="panel"><div class="metrics" id="metrics" aria-live="polite"></div></div>
+<div class="panel"><h2>Evaluation window</h2><div class="metrics" id="overall" aria-live="polite"></div></div>
+<div class="panel"><h2>Selected day</h2><div class="metrics" id="metrics" aria-live="polite"></div></div>
 <div class="panel">
   <h2>Hourly demand and buffer</h2>
   <div class="legend"><span style="--color:#2665a8">Day-ahead forecast</span><span style="--color:#d04c2c">Actual</span><span style="--color:#22805a">Forecast + buffer</span></div>
@@ -165,32 +166,42 @@ function plot(rows, ratio) {{
     label.setAttribute('x', '6'); label.setAttribute('y', String(position)); label.setAttribute('font-size', '14');
     label.textContent = `${{number(value)}} MW`; svg.append(label);
   }}
+  for (const i of [...new Set([0, Math.floor(rows.length / 4), Math.floor(rows.length / 2), Math.floor(3 * rows.length / 4), rows.length - 1])]) {{
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    label.setAttribute('x', String(x(i))); label.setAttribute('y', '315');
+    label.setAttribute('text-anchor', 'middle'); label.setAttribute('font-size', '14');
+    label.textContent = rows[i].hour.split(' ')[0]; svg.append(label);
+  }}
 }}
-function update() {{
-  const rows = payload.rows.filter(r => r.day === daySelect.value);
-  const ratio = ratioSelect.value;
+const loss = (r, buffer, ratio) => +ratio * Math.max(0, r.actual - r.forecast - buffer) + Math.max(0, buffer - (r.actual - r.forecast));
+function metricCards(rows, ratio) {{
   const shortfall = rows.reduce((n, r) => n + Math.max(0, r.actual - r.forecast - r.buffers[ratio]), 0);
   const baselineShortfall = rows.reduce((n, r) => n + Math.max(0, r.actual - r.forecast), 0);
-  const loss = (r, buffer) => +ratio * Math.max(0, r.actual - r.forecast - buffer) + Math.max(0, buffer - (r.actual - r.forecast));
-  const cost = rows.reduce((n, r) => n + loss(r, r.buffers[ratio]), 0);
-  const baselineCost = rows.reduce((n, r) => n + loss(r, 0), 0);
+  const cost = rows.reduce((n, r) => n + loss(r, r.buffers[ratio], ratio), 0);
+  const baselineCost = rows.reduce((n, r) => n + loss(r, 0, ratio), 0);
   const cards = [
     ['Hours', String(rows.length)],
     ['Mean buffer', `${{number(rows.reduce((n,r)=>n+r.buffers[ratio],0)/rows.length)}} MW`],
     ['Shortfall', `${{number(shortfall)}} MWh vs ${{number(baselineShortfall)}} baseline`],
     ['Weighted cost', `${{number(cost)}} vs ${{number(baselineCost)}} baseline`],
   ];
-  document.getElementById('metrics').replaceChildren(...cards.map(([title, value]) => {{
+  return cards.map(([title, value]) => {{
     const card = document.createElement('div'); card.className = 'metric';
     const strong = document.createElement('strong'); strong.textContent = value;
     const label = document.createElement('span'); label.textContent = title;
     card.append(strong, label); return card;
-  }}));
+  }});
+}}
+function update() {{
+  const rows = payload.rows.filter(r => r.day === daySelect.value);
+  const ratio = ratioSelect.value;
+  document.getElementById('overall').replaceChildren(...metricCards(payload.rows, ratio));
+  document.getElementById('metrics').replaceChildren(...metricCards(rows, ratio));
   document.getElementById('hours').replaceChildren(...rows.map(r => {{
     const tr = document.createElement('tr');
     const miss = Math.max(0, r.actual - r.forecast - r.buffers[ratio]);
     if (miss > 0) tr.className = 'shortfall';
-    for (const value of [r.hour, number(r.forecast), number(r.actual), number(r.buffers[ratio]), number(miss), number(loss(r, r.buffers[ratio]))]) {{
+    for (const value of [r.hour, number(r.forecast), number(r.actual), number(r.buffers[ratio]), number(miss), number(loss(r, r.buffers[ratio], ratio))]) {{
       const td = document.createElement('td'); td.textContent = value; tr.append(td);
     }}
     return tr;
