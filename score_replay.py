@@ -83,6 +83,12 @@ def main() -> int:
         "history_days": args.history_days,
         "minimum_samples": args.minimum_samples,
         "loss_units": "illustrative cost-weighted MWh",
+        "mean_signed_error_mw": (
+            sum(row.hour.error_mw for row in scored) / len(scored) if scored else None
+        ),
+        "mean_absolute_error_mw": (
+            sum(abs(row.hour.error_mw) for row in scored) / len(scored) if scored else None
+        ),
         "baseline_loss": sum(row.baseline_loss for row in scored) if scored else None,
         "buffered_loss": sum(row.policy_loss for row in scored) if scored else None,
         "mean_buffer_mw": (

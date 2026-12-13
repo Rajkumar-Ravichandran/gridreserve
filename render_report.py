@@ -181,6 +181,7 @@ function metricCards(rows, ratio) {{
   const baselineCost = rows.reduce((n, r) => n + loss(r, 0, ratio), 0);
   const cards = [
     ['Hours', String(rows.length)],
+    ['Mean actual − forecast', `${{number(rows.reduce((n,r)=>n+r.actual-r.forecast,0)/rows.length)}} MW`],
     ['Mean buffer', `${{number(rows.reduce((n,r)=>n+r.buffers[ratio],0)/rows.length)}} MW`],
     ['Shortfall', `${{number(shortfall)}} MWh vs ${{number(baselineShortfall)}} baseline`],
     ['Weighted cost', `${{number(cost)}} vs ${{number(baselineCost)}} baseline`],
