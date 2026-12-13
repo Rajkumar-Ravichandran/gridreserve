@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import math
 import unittest
 
 from decision import BufferPolicy
@@ -26,3 +27,9 @@ class ReplayTests(unittest.TestCase):
     def test_warmup_hours_do_not_get_scored(self):
         start = datetime(2026, 1, 1, 20, tzinfo=timezone.utc)
         self.assertEqual(replay([Hour(start, 100, 110)], BufferPolicy(1, 1)), [])
+
+    def test_invalid_hour_values_fail_before_warmup(self):
+        start = datetime(2026, 1, 1, 20, tzinfo=timezone.utc)
+        for value in (0, -1, math.inf, math.nan):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "finite|positive"):
+                replay([Hour(start, 100, value)], BufferPolicy(1, 1))

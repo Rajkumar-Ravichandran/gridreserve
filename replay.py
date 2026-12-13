@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import math
 from zoneinfo import ZoneInfo
 
 from decision import BufferPolicy
@@ -49,6 +50,10 @@ def replay(
     by_day = defaultdict(list)
     seen = set()
     for hour in hours:
+        if not (math.isfinite(hour.forecast_mw) and math.isfinite(hour.actual_mw)):
+            raise ValueError("hour demand values must be finite")
+        if hour.forecast_mw <= 0 or hour.actual_mw <= 0:
+            raise ValueError("hour demand values must be positive")
         if hour.start.utcoffset() is None:
             raise ValueError("hour timestamps must include a timezone")
         utc = hour.start.astimezone(timezone.utc)
