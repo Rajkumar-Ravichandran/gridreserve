@@ -66,16 +66,16 @@ def main() -> int:
         "surplus_cost": policy.surplus_cost,
         "history_days": args.history_days,
         "minimum_samples": args.minimum_samples,
-        "loss_units": "illustrative MW-weighted cost",
+        "loss_units": "illustrative cost-weighted MWh",
         "baseline_loss": sum(row.baseline_loss for row in scored) if scored else None,
         "buffered_loss": sum(row.policy_loss for row in scored) if scored else None,
         "mean_buffer_mw": (
             sum(row.buffer_mw for row in scored) / len(scored) if scored else None
         ),
-        "baseline_shortfall_mw": (
+        "baseline_shortfall_mwh": (
             sum(max(row.hour.error_mw, 0) for row in scored) if scored else None
         ),
-        "buffered_shortfall_mw": (
+        "buffered_shortfall_mwh": (
             sum(max(row.hour.error_mw - row.buffer_mw, 0) for row in scored)
             if scored else None
         ),
