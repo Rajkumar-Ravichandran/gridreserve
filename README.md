@@ -10,9 +10,11 @@ Requirements: Python 3.12+ and system `curl` with valid HTTPS certificates. From
 
 ```sh
 sh run_demo.sh
+# Optional autumn sample, including the 25-hour clock-change day:
+sh run_demo.sh autumn
 ```
 
-The command fetches three public OASIS DAM and ACTUAL ZIP pairs, validates and joins them, scores July 1–15, 2025 using trailing history that starts on May 17, and prints paths for `summary.json`, `decisions.csv` and the standalone `report.html`. Open the report locally in a browser. On later runs the downloader reuses ignored local ZIPs; each report goes into a new ignored `data/runs/` directory.
+The default command fetches three public OASIS DAM and ACTUAL ZIP pairs, validates and joins them, scores July 1–15, 2025 using trailing history that starts on May 17, and prints paths for `summary.json`, `decisions.csv` and the standalone `report.html`. The autumn command scores October 25–November 8 with trailing history from September 10 and includes the 25-hour November 2. Open each report locally in a browser. On later runs the downloader reuses ignored local ZIPs; each report goes into a new ignored `data/runs/` directory.
 
 To run the offline validation tests:
 
@@ -23,7 +25,7 @@ python3 -B -m unittest discover -s tests -v
 ## Data contract
 
 - Source: CAISO OASIS `SLD_FCST`, `market_run_id=DAM` and `ACTUAL`, `TAC_AREA_NAME=CA ISO-TAC`.
-- Series: `SYS_FCST_DA_MW` and `SYS_FCST_ACT_MW`, paired on `INTERVALSTARTTIME_GMT`.
+- Series: `SYS_FCST_DA_MW` and `SYS_FCST_ACT_MW`, paired on `INTERVALSTARTTIME_GMT`. The [CAISO interface specification](https://www.caiso.com/documents/oasis-interfacespecification_v5_1_1clean_fall2017release.pdf#page=28) defines the first as a day-ahead hourly demand forecast and the second as hourly actual demand.
 - Every paired interval is exactly one UTC hour. The importer rejects missing, duplicated, nonfinite or misaligned records, and retains both hours when the Pacific clock repeats in autumn.
 - Each paired CSV has a sidecar manifest with ZIP, CSV-member and output SHA-256 hashes. The combiner checks output hashes and uninterrupted hourly continuity.
 - Raw archives, manifests, generated reports, and model weights live under ignored `data/` or `.venv/`; they are not committed.
