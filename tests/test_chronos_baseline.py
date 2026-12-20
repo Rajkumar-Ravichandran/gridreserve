@@ -107,6 +107,21 @@ class ChronosBaselineTests(unittest.TestCase):
         self.assertEqual(rows[0].operator_forecast_mw, float(operator.values[datetime(2025, 3, 9, 8, tzinfo=timezone.utc)]))
         self.assertEqual(pipeline.asserted_quantiles, [0.5])
 
+    def test_fake_pipeline_runs_when_numpy_is_unavailable(self) -> None:
+        actual = series("ACTUAL", date(2025, 3, 7), date(2025, 3, 9), offset=1000)
+        operator = series("DAM", date(2025, 3, 7), date(2025, 3, 9), offset=2000)
+        real_import = builtins.__import__
+
+        def import_without_numpy(name, *args, **kwargs):
+            if name == "numpy":
+                raise ImportError("mocked missing optional dependency")
+            return real_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=import_without_numpy):
+            rows = benchmark_day(actual, operator, "2025-03-09", FakePipeline())
+
+        self.assertEqual(len(rows), 23)
+
     def test_changing_withheld_and_future_actuals_cannot_change_model_context(self) -> None:
         actual = series("ACTUAL", date(2025, 3, 7), date(2025, 3, 10), offset=1000)
         operator = series("DAM", date(2025, 3, 7), date(2025, 3, 10), offset=2000)
