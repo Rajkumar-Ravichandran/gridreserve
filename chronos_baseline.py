@@ -95,10 +95,16 @@ def load_chronos_pipeline(revision: str | None = None) -> Any:
 
 def _model_output_values(pipeline: Any, history: list[float], horizon: int) -> list[float]:
     try:
-        import numpy as np
+        try:
+            import numpy as np
+        except ImportError:
+            # Fake pipelines keep the offline core tests independent of the model stack.
+            history_input = history
+        else:
+            history_input = np.asarray(history, dtype=np.float32)
 
         quantiles, _ = pipeline.predict_quantiles(
-            [np.asarray(history, dtype=np.float32)],
+            [history_input],
             prediction_length=horizon,
             quantile_levels=[MEDIAN],
             cross_learning=False,
