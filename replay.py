@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import math
 from zoneinfo import ZoneInfo
 
@@ -32,6 +32,32 @@ class ScoredHour:
     policy_loss: float
 
 
+def group_hours_by_local_day(
+    hours: Iterable[Hour],
+) -> dict[date, list[tuple[datetime, int, Hour]]]:
+    """Validate observations and group them by Pacific operating date.
+
+    Each row keeps its UTC instant, local clock hour, and source observation.
+    Fall-back repeated hours remain separate rows with the same local hour.
+    """
+    by_day: dict[date, list[tuple[datetime, int, Hour]]] = defaultdict(list)
+    seen: set[datetime] = set()
+    for hour in hours:
+        if not (math.isfinite(hour.forecast_mw) and math.isfinite(hour.actual_mw)):
+            raise ValueError("hour demand values must be finite")
+        if hour.forecast_mw <= 0 or hour.actual_mw <= 0:
+            raise ValueError("hour demand values must be positive")
+        if hour.start.utcoffset() is None:
+            raise ValueError("hour timestamps must include a timezone")
+        utc = hour.start.astimezone(timezone.utc)
+        if utc in seen or utc.minute or utc.second or utc.microsecond:
+            raise ValueError("hour timestamps must be unique UTC hours")
+        seen.add(utc)
+        local = utc.astimezone(PACIFIC)
+        by_day[local.date()].append((utc, local.hour, hour))
+    return dict(by_day)
+
+
 def replay(
     hours: Iterable[Hour],
     policy: BufferPolicy,
@@ -47,21 +73,7 @@ def replay(
     if history_days < 1 or minimum_samples < 1:
         raise ValueError("history_days and minimum_samples must be positive")
 
-    by_day = defaultdict(list)
-    seen = set()
-    for hour in hours:
-        if not (math.isfinite(hour.forecast_mw) and math.isfinite(hour.actual_mw)):
-            raise ValueError("hour demand values must be finite")
-        if hour.forecast_mw <= 0 or hour.actual_mw <= 0:
-            raise ValueError("hour demand values must be positive")
-        if hour.start.utcoffset() is None:
-            raise ValueError("hour timestamps must include a timezone")
-        utc = hour.start.astimezone(timezone.utc)
-        if utc in seen or utc.minute or utc.second or utc.microsecond:
-            raise ValueError("hour timestamps must be unique UTC hours")
-        seen.add(utc)
-        local = utc.astimezone(PACIFIC)
-        by_day[local.date()].append((utc, local.hour, hour))
+    by_day = group_hours_by_local_day(hours)
 
     results = []
     for day, records in sorted(by_day.items()):

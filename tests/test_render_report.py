@@ -54,6 +54,37 @@ class ReportTests(unittest.TestCase):
         self.assertEqual({row["day"] for row in chosen["rows"]}, {"2025-07-09"})
         self.assertEqual(chosen["outside_window_hours"], len(full["rows"]) - 24)
 
+    def test_constrained_mode_exposes_fit_diagnostics_and_constraints(self):
+        start = datetime(2025, 7, 1, 7, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "paired.csv"
+            with path.open("w", newline="", encoding="utf-8") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(("interval_start_utc", "forecast_mw", "actual_mw"))
+                for index in range(10 * 24):
+                    writer.writerow(((start + timedelta(hours=index)).isoformat(), 100, 103))
+            payload = build_payload(
+                path,
+                minimum_samples=2,
+                buffer_mode="constrained-empirical-lp",
+                max_buffer_mw=20,
+                ramp_limit_mw=5,
+                daily_capacity_mwh=72,
+            )
+
+        self.assertEqual(payload["buffer_mode"], "constrained-empirical-lp")
+        self.assertEqual(payload["optimization_parameters"]["solver"], "OR-Tools GLOP")
+        self.assertTrue(payload["profile_diagnostics_by_cost_ratio"]["9"])
+        self.assertEqual(
+            payload["profile_diagnostics_by_cost_ratio"]["9"][0]["solver_status"],
+            "OPTIMAL",
+        )
+        self.assertIsNotNone(payload["rows"][0]["fit"]["9"]["training_sample_count"])
+        page = render(payload)
+        self.assertIn("Constrained empirical-loss LP", page)
+        self.assertIn("Training samples", page)
+        self.assertIn("no cross-date ramp constraint", page)
+
 
 if __name__ == "__main__":
     unittest.main()
