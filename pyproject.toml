@@ -9,6 +9,9 @@ description = "Local-first CAISO forecast and actual validation and pairing"
 requires-python = ">=3.12"
 dependencies = []
 
+[project.optional-dependencies]
+optimization = ["ortools>=9.14,<10"]
+
 [project.scripts]
 gridreserve = "gridreserve.cli:main"
 
